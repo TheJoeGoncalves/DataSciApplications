@@ -1,0 +1,104 @@
+---
+title: "HW3B"
+author: "Joseph Goncalves"
+date: "2025-12-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(tabr)
+library(tuneR)
+
+```
+
+# Assignment
+
+## 1. MIDI Files Used
+
+```{r warning=FALSE}
+extra1 <- read_midi("C:/Users/thejo/Downloads/Never-Gonna-Give-You-Up-3.mid")
+extra2 <- read_midi("C:/Users/thejo/Downloads/darude-sandstorm.mid")
+```
+
+
+These imported with a warning, but still functioned as intended, took a very long time to knit however.
+
+**Citations:**
+
+* Darude Sandstorm MIDI: [https://bitmidi.com](https://bitmidi.com/darude-sandstorm-mid)
+* Never Gonna Give You Up MIDI: [https://bitmidi.com](https://bitmidi.com/never-gonna-give-you-up-3-mid)
+
+## 2. Header Information and Event Types
+
+```{r}
+extra1_events <- count(extra1, event, name="rickroll")
+extra2_events <- count(extra2, event, name="sandstorm")
+extra1_events
+extra2_events
+```
+
+
+Both files include Note On/Off events, Set Tempo, and Program Change. the Rickroll contains richer metadata, consistent with a sequenced MIDI file. Sandstorm has fewer event types, which makes sense if you've ever heard it.
+
+## 3. Note Length Distribution
+
+```{r}
+bind_rows(
+  mutate(extra1, name="rickroll"),
+  mutate(extra2, name="sandstorm")
+) %>%
+  filter(!is.na(length)) %>%
+  ggplot(aes(x=name, y=length)) + geom_boxplot()
+```
+
+
+Surprisingly Sandstorm has more varied note lengths, after listening, this may make sense because of the intro that features a few longer notes before getting into the high pace main parts of the song. Rickroll has a tight cluster, likely indicating it is more steady of a song, with no into/outro that deviates from the rest of the song
+
+## 4. Velocity vs Pitch
+
+```{r}
+bind_rows(
+  mutate(extra1, name="rickroll"),
+  mutate(extra2, name="sandstorm")
+) %>%
+  filter(!is.na(pitch)) %>%
+  ggplot(aes(pitch, velocity, color=name)) + geom_point()
+```
+
+
+This makes it very clear that Sandstorm essentially spams the same pitch over and over, while rickroll is way more spread out.
+
+
+## 5. Frequency Over Time
+
+```{r freq-time-extra}
+notes_extra <- bind_rows(
+  mutate(extra1, name="rickroll"),
+  mutate(extra2, name="sandstorm")
+) %>%
+  filter(!is.na(pitch)) %>% mutate(as_music_df(pitch), end_time=time+length)
+
+notes_extra %>%
+  ggplot(aes(xmin=time, xmax=end_time, y=freq, color=velocity)) +
+  geom_linerange(linewidth=1.2) + facet_wrap(~name) + scale_y_log10()
+```
+
+
+This mildly resembles the Velocity/Pitch, we again see a spread out rickroll, and a more clustered sandstorm with things way closer together.
+
+## 6. Key Fit Analysis
+
+```{r}
+check_key <- function(df, key="c") {
+  df %>% filter(!is.na(pitch)) %>% mutate(in_key = map_lgl(pitch, ~is_diatonic(.x, key=key))) %>% summarise(pct = mean(in_key))
+}
+
+check_key(extra1, "c")
+check_key(extra2, "c")
+```
+
+
+I am not so musically inclined, so I just chose to check for c, Rickroll has moderate alignment with C major, while sandstorm shows low C‑major alignment. I am not too sure how to interpret this, but judging on the differences between the two genres, it makes sense it wouldn't pop up so much in an EDM song like sandstorm.

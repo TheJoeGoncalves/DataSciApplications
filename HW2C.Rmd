@@ -1,0 +1,219 @@
+---
+title: "HW2C"
+author: "Joseph Goncalves"
+date: "2025-12-07"
+output: pdf_document
+---
+
+# 1. Load Libraries
+```{r warning=FALSE}
+library(tidyverse)
+library(gutenbergr)
+library(tidytext)
+library(wordcloud)
+library(stringr)
+```
+
+# 2. Select Charles Dickens Works
+```{r warning=FALSE}
+# Great Expectations     – 1400
+# A Tale of Two Cities   – 98
+# Oliver Twist           – 730
+# David Copperfield      – 766
+
+dickens_ids <- c(1400, 98, 730, 766)
+```
+
+# 3. Download All Books
+```{r warning=FALSE}
+options(gutenberg_mirror = "https://gutenberg.pglaf.org")
+
+dickens_books <- tibble()
+
+for(i in seq_along(dickens_ids)){
+  temp <- gutenberg_download(dickens_ids[i])
+  temp$book_id <- as.character(dickens_ids[i])
+  dickens_books <- bind_rows(dickens_books, temp)
+}
+```
+
+# 4. Slice Text According to Start Lines
+```{r warning=FALSE}
+start_lines <- tibble(
+  book_id = c("98", "1400", "730", "766"),
+  start_line = c(80, 83, 115, 92)
+)
+
+dickens_books <- dickens_books |>
+  left_join(start_lines, by = "book_id") |>
+  group_by(book_id) |>
+  mutate(row_num = row_number()) |>
+  filter(row_num >= start_line) |>
+  ungroup()
+```
+
+# 5. Tokenize Text + Remove Character Names
+```{r warning=FALSE}
+dickens_character_names <- c(
+  "pip","estella","carton","lucie","fagin","sikes","oliver",
+  "copperfield","david","micawber","darnay","nancy","heep","agnes",
+  "em’ly","peggotty","herbert","joe","lorry","jerry","stryver","noah",
+  "dora","cruncher","giles","oliver's","dodger","maylie","joe's",
+  "wemmick","havisham","biddy","jaggers","provis","wopsle","havisham's",
+  "uriah","davy","wickfield","steerforth","trotwood","barkis",
+  "havisham’s","joe’s","marshes","handel","orlick","joseph",
+  "gargery","estella’s","jaggers’","startop",
+  "jew","oliver’s","bates","yer","grimwig","mann","brittles",
+  "claypole","losberne","charley",
+  "aunt","spenlow","dick","omer","jip","betsey","micawber’s",
+  "dartle","annie","peggotty’s",
+  "madame","manette","pross","monsieur","tellson’s",
+  "marquis","sydney","citizen","antoine","mender",
+  "pumblechook","drummle","compeyson","jaggers’s","camilla",
+  "wemmick’s","skiffins","pumblechook’s","blacksmith",
+  "bumble","brownlow","sowerberry","toby","harry","corney",
+  "bolter","crackit","blathers",
+  "traddles","murdstone","creakle","gummidge","crupp","do’en’t",
+  "umble","ham","chilip","dora’s",
+  "defarge","monseigneur","jacques","evermonde","barsad",
+  "lorry’s","chateau","gabelle","solomon","bastille"
+)
+#This took so long and still couldn't get everything.
+
+
+dickens_words <- dickens_books |>
+  unnest_tokens(word, text) |>
+  filter(!word %in% dickens_character_names) |>
+  count(book_id, word, sort = TRUE)
+```
+Attempted to remove as many character names and references as possible, but even after removing all these, there were still remainders. 
+
+
+# 6. Sentiment Analysis
+```{r warning=FALSE}
+
+sent_bing <- get_sentiments("bing")
+
+dickens_sentiments <- dickens_words |>
+  inner_join(sent_bing, by = "word", relationship = "many-to-many") |>
+  count(book_id, sentiment, wt = n, name = "count") |>
+  pivot_wider(
+    names_from = sentiment,
+    values_from = count,
+    values_fill = 0
+  ) |>
+  mutate(net_sentiment = positive - negative)
+
+dickens_sentiments
+
+
+# contingency table
+sent_table <- dickens_words |>
+  inner_join(sent_bing, by = "word", relationship = "many-to-many") |>
+  count(book_id, sentiment, wt = n) |>
+  pivot_wider(
+    names_from = sentiment,
+    values_from = n,
+    values_fill = 0
+  )
+
+# Perform chi-square test
+chi_res <- chisq.test(sent_table[, c("positive", "negative")])
+chi_res
+
+
+# Standardized residuals
+std_res <- chi_res$stdres
+
+std_res_df <- as.data.frame(std_res)
+colnames(std_res_df) <- c("positive_resid", "negative_resid")
+std_res_df$book_id <- sent_table$book_id
+
+std_res_df
+
+
+library(reshape2)
+
+sent_plot_data <- dickens_sentiments |>
+  select(book_id, positive, negative) |>
+  pivot_longer(cols = c(positive, negative),
+               names_to = "sentiment", values_to = "count")
+
+ggplot(sent_plot_data,
+       aes(x = sentiment, y = count, fill = sentiment)) +
+  geom_col() +
+  facet_wrap(~ book_id, scales = "free_y") +
+  labs(title = "Sentiment Counts per Work",
+       x = "Sentiment Type", y = "Word Count") +
+  theme_minimal()
+
+```
+Sentiment was computed using bing, with net values of –554 (1400), –938 (730), +1828 (766), and –850 (98).
+The chi-square test (X² = 339.32, p < 2.2e-16) shows the distribution of positive and negative words differs sharply across books.
+Standardized residuals make this clearer: David Copperfield has a large positive residual for positive words (+18.14) and an equally large negative one for negative words, meaning it contains far more positive language than expected.
+The other three novels show the opposite pattern, each with strong negative residuals for positive sentiment and large positive residuals for negative sentiment.
+These residuals far exceed typical significance thresholds, confirming that the sentiment balance in David Copperfield is structurally different from the rest.
+
+# 7. Word Clouds
+```{r warning=FALSE}
+dickens_common <- dickens_words |>
+  anti_join(stop_words) |>
+  group_by(book_id) |>
+  slice_max(n, n = 100)
+
+wordcloud(words = dickens_common$word,
+          freq = dickens_common$n,
+          max.words = 150,
+          scale = c(3, .2))
+```
+The most common non-stop words include “looked,” “hand,” “time,” “home,” “door,” “night,” “boy,” “eyes,” and “house.” Mostly describing a scene or an action of a character, I tried to remove as many character names as possible, but most of the language is character focused anyway.
+
+# 8. Zipf's Law Analysis
+```{r warning=FALSE}
+total_words <- dickens_words |>
+  group_by(book_id) |>
+  summarize(total = sum(n))
+
+dickens_words <- left_join(dickens_words, total_words)
+
+words_by_rank <- dickens_words |>
+  group_by(book_id) |>
+  mutate(rank = row_number(), frequency = n / total) |>
+  ungroup()
+
+zipf_plot <- ggplot(words_by_rank, aes(rank, frequency, color = book_id)) +
+  geom_line(show.legend = FALSE) +
+  scale_x_log10() +
+  scale_y_log10()
+zipf_plot
+
+lfit <- lm(log10(frequency) ~ log10(rank), data = words_by_rank)
+summary(lfit)
+
+zipf_plot +
+  geom_abline(intercept = coef(lfit)[1],
+              slope = coef(lfit)[2],
+              linetype = "dashed", color = "black")
+```
+The log–log frequency-rank regression yields a slope around –1.28 with an R^2 near 0.97, showing a strong following of Zipf’s law. Deviations from the trend correspond mainly to character names, place names, and other narrative-specific terms that concentrate in only one of the works.
+
+# 9. TF-IDF Analysis
+```{r warning=FALSE}
+dickens_tfidf <- dickens_words |>
+  bind_tf_idf(word, book_id, n) |>
+  arrange(desc(tf_idf))
+
+top_tfidf <- dickens_tfidf |>
+  group_by(book_id) |>
+  slice_max(tf_idf, n = 10)
+
+top_tfidf
+
+ggplot(top_tfidf,
+       aes(tf_idf, fct_reorder(word, tf_idf), fill = book_id)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~book_id, scales = "free") +
+  labs(x = "TF-IDF", y = "Word",
+       title = "Top TF-IDF Words in Dickens' Works")
+```
+This IDF frequency chart shows us similar results to the word cloud, lots of it is character focused, even after removing a large amount of character names and references. Book 98 (A Tale of Two Cities) notably has "patriots", "tribunal", and "republic", references to cities and government, which gives us a bit more insight into the contents of the book than the other three. However we take little in terms of sentiment with these charts, not much emotion shows through these popular words, mostly character and content. 

@@ -1,0 +1,288 @@
+---
+title: "HW4B"
+author: "Joseph Goncalves"
+date: "2025-12-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+```{r}
+library(tidyverse)
+library(e1071)
+library(ISLR)
+```
+
+## Step 1: Dataset Selection and Description
+
+For this assignment, I'm using the `OJ` dataset from the ISLR package. This dataset contains customer purchase data for two brands of orange juice: Citrus Hill (CH) and Minute Maid (MM). We will use 'Purchase' as our response variable.
+
+```{r}
+data("OJ")
+
+str(OJ)
+summary(OJ)
+
+#Selecting Numeric and clean 
+oj_clean <- OJ %>%
+  select(Purchase, PriceCH, PriceMM, DiscCH, DiscMM, 
+         LoyalCH, PriceDiff, PctDiscMM, PctDiscCH)
+
+head(oj_clean)
+```
+
+## Step 2: Split Data into Training/Tuning/Test Sets
+
+Training: .6
+Tuning: .2
+Testing: .2
+
+```{r}
+set.seed(1234)
+
+# Create sampling df
+raw_data_samplingframe <- oj_clean %>%
+  mutate(snum = sample.int(n(), n()) / n())
+
+# Split 
+training <- raw_data_samplingframe %>%
+  filter(snum < 0.6) %>%
+  select(-snum)
+
+tuning <- raw_data_samplingframe %>%
+  filter(snum >= 0.6, snum < 0.8) %>%
+  select(-snum)
+
+test <- raw_data_samplingframe %>%
+  filter(snum >= 0.8) %>%
+  select(-snum)
+
+# Display sample sizes
+cat("Training set size:", nrow(training), "\n")
+cat("Tuning set size:", nrow(tuning), "\n")
+cat("Test set size:", nrow(test), "\n")
+
+# Display distribution in each set
+cat("\nTraining set purchase distribution:\n")
+print(table(training$Purchase))
+cat("\nTuning set purchase distribution:\n")
+print(table(tuning$Purchase))
+cat("\nTest set purchase distribution:\n")
+print(table(test$Purchase))
+```
+
+```{r}
+write_csv(training, "oj_training.csv")
+write_csv(tuning, "oj_tuning.csv")
+write_csv(test, "oj_test.csv")
+```
+
+```{r}
+# Remove Purchase and create truth df
+training_input <- training %>% select(-Purchase)
+training_truth <- training$Purchase
+
+tuning_input <- tuning %>% select(-Purchase)
+tuning_truth <- tuning$Purchase
+
+test_input <- test %>% select(-Purchase)
+test_truth <- test$Purchase
+```
+
+## Exploratory Data Analysis: PCA Visualization
+
+Before training SVMs, let's visualize the data using Principal Components Analysis to understand the structure.
+
+```{r}
+oj_pca <- training_input %>% prcomp#(scale. = TRUE)
+
+# PLot PCA
+oj_pca$x %>%
+  as_tibble() %>%
+  mutate(Purchase = training_truth) %>%
+  ggplot(aes(PC1, PC2, color = Purchase)) +
+  geom_point() + labs(title = "Orange Juice Data: First Two Principal Components")
+```
+
+This shows there is clear clustering between CH and MM, in the bottom left we see lots of CH, and the top / top right lots of MM, This shows that our data is optimal to continue with the SVM (On a previous attempt I used a dataset that just had a cloud with seemingly random points, not optimal) 
+
+## Step 3: Train SVMs
+
+We will be training these SVM's:
+
+Linear kernel, Polynomial kernel, Radial kernel, Sigmoid kernel
+
+```{r}
+#linear
+svm_linear <- svm(Purchase ~ .,
+                  data = training,
+                  kernel = "linear")
+
+# poly
+svm_poly <- svm(Purchase ~ .,
+                data = training,
+                kernel = "polynomial")
+
+# radial
+svm_radial <- svm(Purchase ~ .,
+                  data = training,
+                  kernel = "radial")
+
+# sigmoid
+svm_sigmoid <- svm(Purchase ~ .,
+                   data = training,
+                   kernel = "sigmoid")
+```
+
+### SVM/PCA Steps
+
+```{r}
+training_pca <- oj_pca$x %>%
+  as_tibble() %>%
+  mutate(Purchase = training_truth)
+
+svm_linear_pca <- svm(Purchase ~ PC1 + PC2, data = training_pca, kernel = "linear")
+svm_poly_pca <- svm(Purchase ~ PC1 + PC2, data = training_pca, kernel = "polynomial")
+svm_radial_pca <- svm(Purchase ~ PC1 + PC2, data = training_pca, kernel = "radial")
+svm_sigmoid_pca <- svm(Purchase ~ PC1 + PC2, data = training_pca, kernel = "sigmoid")
+
+# Plot 
+plot(svm_linear_pca, training_pca, PC1 ~ PC2, main = "Linear Kernel")
+plot(svm_poly_pca, training_pca, PC1 ~ PC2, main = "Polynomial Kernel")
+plot(svm_radial_pca, training_pca, PC1 ~ PC2, main = "Radial Kernel")
+plot(svm_sigmoid_pca, training_pca, PC1 ~ PC2, main = "Sigmoid Kernel")
+```
+These all look a bit rough, not as clean as the example at all. It seems like sigmoid fits the best, but we still have lots of support vectors out of their bounds, and there seems to be no visible border. 
+
+EDIT: I went back and added scaling 'prcomp(scale. = TRUE)' to the PCA and the different became a bit clearer. Sigmoid seems to be the way to go, lots of support vectors in the valley to the right, but also lots of incorrect points in the center top in the yellow.
+
+## Step 4: Tuning Stage - Select Best SVM Using Tuning Set
+
+```{r}
+tuning_results <- tibble(
+  tuning_truth,
+  linear = predict(svm_linear, tuning_input),
+  poly = predict(svm_poly, tuning_input),
+  radial = predict(svm_radial, tuning_input),
+  sigmoid = predict(svm_sigmoid, tuning_input)
+)
+
+tuning_results1 <- tuning_results %>% 
+  pivot_longer(cols = !tuning_truth, names_to = "kernel", values_to = "prediction")
+
+# Calculate TP TN FP FN
+tuning_results2 <- tuning_results1 %>%
+  mutate(
+    tp = (tuning_truth == "CH" & prediction == "CH"),
+    tn = (tuning_truth == "MM" & prediction == "MM"),
+    fp = (tuning_truth == "MM" & prediction == "CH"),
+    fn = (tuning_truth == "CH" & prediction == "MM")
+  )
+
+# counts
+tuning_results3 <- tuning_results2 %>%
+  group_by(kernel) %>%
+  summarize(
+    tp = sum(tp),
+    tn = sum(tn),
+    fp = sum(fp),
+    fn = sum(fn)
+  )
+
+print(tuning_results3)
+```
+
+This does not seem promising for sigmoid, just by looking at this it seems like linear is best, but we will wait for the next step to decide that. It actually seems that sigmoid is the bottom performer, it's possible I was reading the previous PCA/SVM graphs wrong.
+
+### Calculate performance
+
+```{r}
+# Calculate performance metrics for each kernel
+performance_metrics <- tuning_results3 %>%
+  mutate(
+    accuracy = (tp + tn) / (tp + tn + fp + fn),
+    sensitivity = tp / (tp + fn),
+    specificity = tn / (tn + fp),
+    precision = tp / (tp + fp),
+    f1_score = 2 * tp / (2 * tp + fp + fn)
+  ) %>%
+  arrange(desc(f1_score))
+
+print(performance_metrics)
+```
+As suspected in my last comment, linear pulls ahead in accuracy and specificity, F1, and precision. It barely falls behind in sensitivity. I think I will revist the PCA graphs in a bit to see if I could sort out why I couldn't pick up on this earlier, maybe scaling was not the right option.
+
+## Step 5: Testing Stage
+
+Now that we know linear is best, lets apply it on the testing data
+
+```{r}
+best_model <- svm_linear
+  
+test_predictions <- predict(best_model, test_input)
+
+#Confusion matrix for testing
+test_results <- tibble(
+  truth = test_truth,
+  prediction = test_predictions
+) %>%
+  mutate(
+    tp = (truth == "CH" & prediction == "CH"),
+    tn = (truth == "MM" & prediction == "MM"),
+    fp = (truth == "MM" & prediction == "CH"),
+    fn = (truth == "CH" & prediction == "MM")
+  )
+
+# Same process as earlier
+test_summary <- test_results %>%
+  summarize(
+    tp = sum(tp),
+    tn = sum(tn),
+    fp = sum(fp),
+    fn = sum(fn)
+  )
+
+print(test_summary)
+```
+
+
+```{r}
+test_performance <- test_summary %>%
+  mutate(
+    accuracy = (tp + tn) / (tp + tn + fp + fn),
+    sensitivity = tp / (tp + fn),
+    specificity = tn / (tn + fp),
+    precision = tp / (tp + fp),
+    f1_score = 2 * tp / (2 * tp + fp + fn)
+  )
+
+print(test_performance)
+```
+.83 in accuracy on the testing data! Our other numbers looks all good as well. Lets see if we can plot this onto a PCA of the testing data, I want to see how it comes out and if I can tell visually or not.
+
+```{r}
+oj_pca_test <- test_input %>% prcomp#(scale. = TRUE)
+
+# PLot PCA for testing
+oj_pca_test$x %>%
+  as_tibble() %>%
+  mutate(Purchase = test_truth) %>%
+  ggplot(aes(PC1, PC2, color = Purchase)) +
+  geom_point() + labs(title = "Orange Juice Data: First Two Principal Components")
+
+
+testing_pca <- oj_pca_test$x %>%
+  as_tibble() %>%
+  mutate(Purchase = test_truth)
+
+svm_linear_pca_test <- svm(Purchase ~ PC1 + PC2, data = testing_pca, kernel = "linear")
+
+plot(svm_linear_pca_test, testing_pca, PC1 ~ PC2, main = "Linear Kernel")
+
+
+```
+
+After looking at this, I still feel Like I can't see that .83 accuracy visually. It seems that we have a sea of misclassifications in the MM section. We do, however have lots and lots of correct classifications of datapoints and support vectors in the CH region, which could lead to the positive results we got numerically. I also turned the scaling back off. I am satisfied with these results. SVM's are pretty interesting, I am wondering if there is a way to use them or something similar to predict a non-binary results, multiclassification(?) seems like it would be really interesting with a system like them.
+

@@ -1,0 +1,401 @@
+---
+title: "HW4A"
+author: "Joseph Goncalves"
+date: "2025-12-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(modelr)
+```
+## Step 1: Load Data
+```{r message=FALSE, warning=FALSE}
+raw_data <- read_csv("C:/Users/thejo/Downloads/joedata.csv")
+
+# check data structure (without viewing the whole thing!)
+head(raw_data)
+```
+
+## Step 2: Split Data into Training, Tuning, Test
+
+- 60% training
+- 20% tuning  
+- 20% test
+
+
+```{r message=FALSE, warning=FALSE}
+set.seed(1234)
+
+raw_data_samplingframe <- raw_data |>
+  mutate(snum = sample.int(n(), n()) / n())
+
+training <- raw_data_samplingframe |>
+  filter(snum < 0.6) |>
+  select(-snum)
+
+tuning <- raw_data_samplingframe |>
+  filter(snum >= 0.6, snum < 0.8) |>
+  select(-snum)
+
+test <- raw_data_samplingframe |>
+  filter(snum >= 0.8) |>
+  select(-snum)
+
+write_csv(training, "training.csv")
+write_csv(tuning, "tuning.csv")
+write_csv(test, "test.csv")
+
+cat("Training set size:", nrow(training), "\n")
+cat("Tuning set size:", nrow(tuning), "\n")
+cat("Test set size:", nrow(test), "\n")
+```
+
+## Step 3: Data Exploration - Scatter Plot
+
+```{r message=FALSE, warning=FALSE}
+summary(training)
+head(training)
+```
+
+```{r message=FALSE, warning=FALSE}
+training |> 
+  ggplot(aes(x, y, color = Group)) +
+  geom_point(alpha = 0.2) +
+  facet_grid(vars(s), vars(t))+
+  theme_minimal() 
+```
+Group G seems to be an outlier and completely at 0, only present when t = 0
+
+```{r message=FALSE, warning=FALSE}
+training |>
+  filter(Group %in% c("G", "H", "I", "J")) |>
+  ggplot(aes(x, y)) +
+  geom_point(alpha = .2) +
+  facet_wrap(~ Group)
+```
+So it seems G is constant, I has a limit at 0, J is linear(?) diagonal looking, and H may have some curve, polynomial.
+
+```{r message=FALSE, warning=FALSE}
+training |>
+  ggplot(aes(x, y, color = Group)) +
+  geom_point(alpha = 0.4) 
+```
+Just want to look at it all while ignoring S and T
+## Step 4: Statistical Analysis
+
+```{r message=FALSE, warning=FALSE}
+#Chi Squared
+training |>
+  count(Group) |>
+  select(n) |>
+  chisq.test()
+
+training |> 
+  ggplot(aes(t, fill = Group)) +
+  geom_bar(position = "dodge") +
+  theme_minimal() +
+  labs(title = "Dist of Group by t",
+       y = "Count")
+
+# Chi squared for group nd t interaction
+chi_test <- training |>
+  count(Group, t) |>
+  pivot_wider(names_from = t, values_from = n) |>
+  column_to_rownames("Group") |>
+  chisq.test()
+
+print(chi_test)
+```
+Our group to T variable is significant, with a very small p value. Promising results!
+
+```{r message=FALSE, warning=FALSE}
+# ANOVA test to see if y differs across Groups
+anova_result <- aov(y ~ Group, data = training)
+summary(anova_result)
+```
+We also have a significant relationship between the group and the y variable.
+
+## Step 5 & 6: Select Categorical Variable and Form Two Modeling Problems
+
+```{r message=FALSE, warning=FALSE}
+# Filter training data for group G
+training_G <- training |>
+  filter(Group == "G")
+
+# Filter training data for Group B  
+training_H <- training |>
+  filter(Group == "H")
+
+cat("group G training size:", nrow(training_G), "\n")
+cat("Group H training size:", nrow(training_H), "\n")
+```
+
+```{r message=FALSE, warning=FALSE}
+training_G |>
+  ggplot(aes(x, y)) +
+  geom_point(alpha = 0.4) +
+  theme_minimal() +
+  labs(title = "Group G: Relationship between x and y")
+
+training_H |>
+  ggplot(aes(x, y)) +
+  geom_point(alpha = 0.4) +
+  theme_minimal() +
+  labs(title = "Group H: Relationship between x and y")
+```
+
+## Step 7: Build Models
+
+```{r message=FALSE, warning=FALSE}
+#linear
+model_g_linear <- lm(y ~ x, data = training_G)
+summary(model_g_linear)
+```
+
+
+```{r message=FALSE, warning=FALSE}
+#polynomial
+model_g_poly <- lm(y ~ poly(x, 2), data = training_G)
+summary(model_g_poly)
+```
+We have significance in both our linear and polynomial models.
+
+```{r message=FALSE, warning=FALSE}
+training_G_models <- training_G |>
+  add_predictions(model_g_linear, var = "linear_pred") |>
+  add_residuals(model_g_linear, var = "linear_resid") |>
+  add_predictions(model_g_poly, var = "poly_pred") |>
+  add_residuals(model_g_poly, var = "poly_resid")
+```
+
+
+```{r message=FALSE, warning=FALSE}
+training_G_models |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, linear_pred), color = "blue", size = 1) +
+  theme_minimal() +
+  labs(title = "group G: Linear Model")
+```
+Good fit, a bit of a curve is missing though, hopeful for our polynomial
+
+```{r message=FALSE, warning=FALSE}
+training_G_models |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, poly_pred), color = "red", size = 1) +
+  theme_minimal() +
+  labs(title = "group G: Polynomial Model (degree 2)")
+```
+There it is, That fits pretty well, although not too different from linear.
+
+```{r message=FALSE, warning=FALSE}
+# Compare residuals
+training_G_models |>
+  ggplot(aes(x, linear_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(title = "group G: Linear Model Residuals")
+
+training_G_models |>
+  ggplot(aes(x, poly_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(title = "group G: Polynomial Model Residuals")
+```
+Polynomial Has better residuals, we do not want any pattern in the residuals, a cloud like this is ideal, but it would be better if it was not concentrated to the left
+
+### Modeling Problem 2: Predict y from x for Group B
+
+```{r message=FALSE, warning=FALSE}
+#linear
+model_H_linear <- lm(y ~ x, data = training_H)
+summary(model_H_linear)
+```
+
+
+```{r message=FALSE, warning=FALSE}
+#polynomial
+model_H_poly <- lm(y ~ poly(x, 2), data = training_H)
+summary(model_H_poly)
+```
+Once again we have significance on both linear and polynomial models
+
+```{r message=FALSE, warning=FALSE}
+training_H_models <- training_H |>
+  add_predictions(model_H_linear, var = "linear_pred") |>
+  add_residuals(model_H_linear, var = "linear_resid") |>
+  add_predictions(model_H_poly, var = "poly_pred") |>
+  add_residuals(model_H_poly, var = "poly_resid")
+```
+
+
+```{r message=FALSE, warning=FALSE}
+training_H_models |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, linear_pred), color = "blue", size = 1) +
+  theme_minimal() +
+  labs(title = "Group H:Linear Model",
+       subtitle = "Blue line shows linear fit")
+
+training_H_models |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, poly_pred), color = "red", size = 1) +
+  theme_minimal() +
+  labs(title = "Group H:Polynomial Model (degree 2)",
+       subtitle = "Red line shows polynomial fit")
+
+training_H_models |>
+  ggplot(aes(x, linear_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(title = "Group H:Linear Model Residuals")
+
+training_H_models |>
+  ggplot(aes(x, poly_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(title = "Group H:Polynomial Model Residuals")
+```
+Once again, polynomial seems to have better residuals, I have a feeling polynomial will perform better in the end for group H.
+
+## Model Selection (Using Tuning Data)
+
+Moving onto the tuning data
+
+```{r message=FALSE, warning=FALSE}
+# Tuning for group G
+tuning_G <- tuning |>
+  filter(Group == "G") |>
+  add_predictions(model_g_linear, var = "linear_pred") |>
+  add_residuals(model_g_linear, var = "linear_resid") |>
+  add_predictions(model_g_poly, var = "poly_pred") |>
+  add_residuals(model_g_poly, var = "poly_resid")
+```
+
+
+```{r message=FALSE, warning=FALSE}
+# Visual comparison
+tuning_G |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, linear_pred), color = "blue", size = 1) +
+  geom_line(aes(x, poly_pred), color = "red", size = 1) +
+  theme_minimal() +
+  labs(title = "group G Tuning: Model Comparison",
+       subtitle = "Blue = Linear, Red = Polynomial")
+
+# Calculate RMSE for comparison
+rmse_G_linear <- sqrt(mean(tuning_G$linear_resid^2))
+rmse_G_poly <- sqrt(mean(tuning_G$poly_resid^2))
+
+cat("group G - Linear RMSE:", rmse_G_linear, "\n")
+cat("group G - Polynomial RMSE:", rmse_G_poly, "\n")
+```
+
+```{r message=FALSE, warning=FALSE}
+# Tuning Group H
+tuning_H <- tuning |>
+  filter(Group == "H") |>
+  add_predictions(model_H_linear, var = "linear_pred") |>
+  add_residuals(model_H_linear, var = "linear_resid") |>
+  add_predictions(model_H_poly, var = "poly_pred") |>
+  add_residuals(model_H_poly, var = "poly_resid")
+
+tuning_H |>
+  ggplot() +
+  geom_point(aes(x, y), alpha = 0.4) +
+  geom_line(aes(x, linear_pred), color = "blue", size = 1) +
+  geom_line(aes(x, poly_pred), color = "red", size = 1) +
+  theme_minimal() +
+  labs(title = "Group B Tuning: Model Comparison",
+       subtitle = "Blue = Linear, Red = Polynomial")
+
+# RMSE
+rmse_H_linear <- sqrt(mean(tuning_H$linear_resid^2))
+rmse_H_poly <- sqrt(mean(tuning_H$poly_resid^2))
+
+cat("Group B - Linear RMSE:", rmse_H_linear, "\n")
+cat("Group B - Polynomial RMSE:", rmse_H_poly, "\n")
+```
+RMSE For both G and H is slightly lower for polynomial models
+## Final Model Testing
+
+```{r message=FALSE, warning=FALSE}
+final_model_G <-  model_g_poly
+final_model_H <-  model_H_poly
+
+# test data
+test_G <- test |>
+  filter(Group == "G") |>
+  add_predictions(final_model_G, var = "final_pred") |>
+  add_residuals(final_model_G, var = "final_resid")
+
+#Residuals
+test_G |>
+  ggplot(aes(x, final_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  theme_minimal() +
+  labs(title = "group G: Final Model Residuals (Test Data)",
+       y = "Residuals")
+
+# residuals Hist
+test_G |>
+  ggplot(aes(final_resid)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "black") +
+  theme_minimal() +
+  labs(title = "group G: Distribution of Final Model Residuals",
+       x = "Residuals",
+       y = "Count")
+
+#RMSE
+final_rmse_G <- sqrt(mean(test_G$final_resid^2))
+cat("group G Final Model RMSE:", final_rmse_G, "\n")
+```
+We got an RMSE of .46, this is good,it means our error rate is under .5, meaning we are right more often than not, at least on this data. Our residuals are still showing some skewing, but that is the only pattern it is showing, and our final model residuals are normally distributed. 
+
+```{r message=FALSE, warning=FALSE}
+final_model_H <- model_H_poly 
+
+#test data
+test_H <- test |>
+  filter(Group == "H") |>
+  add_predictions(final_model_H, var = "final_pred") |>
+  add_residuals(final_model_H, var = "final_resid")
+
+# residuals
+test_H |>
+  ggplot(aes(x, final_resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  theme_minimal() +
+  labs(title = "Group H:Final Model Residuals (Test Data)",
+       y = "Residuals")
+
+# residuals hist
+test_H |>
+  ggplot(aes(final_resid)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "black") +
+  theme_minimal() +
+  labs(title = "Group H:Distribution of Final Model Residuals",
+       x = "Residuals",
+       y = "Count")
+
+# RMSE
+final_rmse_H <- sqrt(mean(test_H$final_resid^2))
+cat("Group B Final Model RMSE:", final_rmse_H, "\n")
+```
+It seems we aren't so lucky with our group H testing, our residuals look good, I am seeing a big of heavy clustering in the center however, which may lead to bad results. The biggest problem however is our RMSE. We have an RMSE of 89.78819, which is very poor. 
+
+## Conclusion:
+We fit one model successfully, the polynomial for Group G, we were less successful in group H, but at least we went through the whole process. If we wanted to try something new, we cannot go back to the same data, so we would have to pick different testing data. I am surprised, I had assumed since the begining that group H was going to fit well with a polynomial model, I feel like I could see the curve fitting it perfectly. When I saw the difference in group G in linear vs polynomial, I thought it was negligable. I suppose that's how we can be biased by our own data. 

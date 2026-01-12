@@ -1,0 +1,149 @@
+---
+title: "HW3A"
+author: "Joseph Goncalves"
+date: "2025-12-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Prerequisite
+
+Make sure the following R libraries are installed and available:
+
+```{r libraries}
+library(tidyverse)
+library(tabr) 
+
+```
+
+(Optionally, install LilyPond if you want to render sheet music or MIDI files.)
+
+# Synopsis
+
+This R Markdown reproduces the examples from the HW3A worksheet and demonstrates how to
+create notes and musical phrases and identify keys with the **tabr** package.
+
+# Notes and strings
+
+The tabr package represents music with a noteworthy string (pitches) and a note-info string (timings).
+Below are simple checks and examples.
+
+```{r is_note-is_chord}
+# single note check
+is_note('b')
+
+# invalid note
+is_note('z')
+
+# rest is a valid token
+is_note('r')
+
+# chord vs note
+is_note('ceg')
+is_chord('ceg')
+
+# sequence of tokens
+is_note('b a g r b a g r')
+
+is_note('ceg b a g')
+is_chord('ceg b a g')
+```
+
+# Store and inspect a sequence
+
+```{r nw_string-example}
+nw_string <- 'b a g r b a g r g g g g a a a a b a g r'
+
+# Check membership of notes in a key (vector output)
+is_diatonic(nw_string, key = 'c')
+
+# Convert to a music data frame and inspect
+x <- as_music_df(nw_string)
+x <- x %>% mutate(n = row_number())
+print(x)
+
+# Quick plot of note index vs frequency
+library(ggplot2)
+x %>% ggplot(aes(x = n, y = freq, label = pitch)) +
+  geom_text() +
+  labs(x = 'note index (n)', y = 'frequency (Hz)')
+```
+
+# Octaves and explicit octave notation
+
+```{r octave-example}
+nw_string2 <- 'a4 b4 c5 d5 e5 f5 g5 a5'
+as_music_df(nw_string2) %>%
+  mutate(n = row_number()) %>%
+  ggplot(aes(x = n, y = freq, label = pitch)) +
+  geom_text() +
+  labs(title = 'Octave example')
+```
+
+# Chords: the root frequency is used for the chord row
+
+```{r chord-example}
+nw_string3 <- 'a4 b4 c5e5g5'
+as_music_df(nw_string3) %>%
+  mutate(n = row_number()) %>%
+  ggplot(aes(x = n, y = freq, label = pitch)) +
+  geom_text() +
+  labs(title = 'Chord example')
+```
+
+# Transposing and checking keys
+
+```{r transpose-check}
+# original is in C
+is_diatonic(nw_string, key = 'c') |> all(na.rm = TRUE)
+
+# transpose up 3 semitones
+nw_transp <- nw_string |> transpose(3)
+
+# check if transposed phrase is diatonic in C
+nw_transp |> is_diatonic(key = 'c') |> all(na.rm = TRUE)
+
+# Build a tibble of keys and test membership using purrr::map
+mytab <- tibble(key = keys())
+mytab <- mytab |>
+  mutate(in_key = map(key, ~ nw_transp |> is_diatonic(key = .x) |> all(na.rm = TRUE)))
+
+# Unnest for readability
+mytab |> mutate(in_key = map_lgl(in_key, ~ .x[1]))
+```
+
+# Timings: note info strings and phrases
+
+```{r timings}
+# Create a note info string: denominators (1=whole,2=half,4=quarter,8=eighth)
+ni <- as_noteinfo('2*4 2*4 4*8 1*4')
+ni
+
+# Combine notes and timings into a phrase (text output)
+phrase(nw_string, ni)
+
+# Convert to a music data frame with timings
+song <- as_music_df(nw_string, ni)
+
+# View first rows
+head(song)
+
+# (Optional) If LilyPond is installed, render PDF and MIDI
+# phrase(nw_string, ni) |> track() |> score() |> tab('something.pdf', time = '4/4')
+```
+
+# Exercises / Further work
+
+You can now:
+
+* Try other keys with `keys()` and `is_diatonic()`.
+* Transpose phrases by different semitone amounts using `transpose()`.
+* Change note durations using `as_noteinfo()` and visualize with `as_music_df()`.
+* (Optional) Render notation and MIDI using LilyPond if installed.
+
+---
+
+*End of R Markdown reproduction of HW3A.*

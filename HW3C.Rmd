@@ -1,0 +1,236 @@
+---
+title: "HW3C"
+author: "Joseph Goncalves"
+date: "2025-12-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(tabr)
+```
+
+```{r}
+guit_blue <- read_midi('C:/Users/thejo/Downloads/guit_blue.mid')
+#https://midis.fandom.com/wiki/Guitarblues
+minuet <- read_midi('C:/Users/thejo/Downloads/MINUET.MID')
+#https://midis.fandom.com/wiki/Minuet
+```
+
+```{r}
+songs <- bind_rows(
+  mutate(guit_blue, name = 'guit_blue'),
+  mutate(minuet, name = 'minuet')
+)
+
+songs_notes <- songs |>
+  filter(!is.na(pitch)) |>
+  mutate(as_music_df(pitch),
+         end_time = time + length)
+```
+
+## Question 1 & 2: Note Counts and Song Lengths
+
+```{r}
+note_counts <- songs_notes |>
+  group_by(name) |>
+  summarize(total_notes = n(), .groups = 'drop')
+
+print(note_counts)
+```
+
+```{r}
+song_lengths <- songs_notes |>
+  group_by(name) |>
+  summarize(total_time = max(end_time))
+
+song_lengths_display <- song_lengths |>
+  mutate(
+    estimated_seconds = total_time / 480,
+    estimated_minutes = estimated_seconds / 60
+  )
+
+print(song_lengths_display)
+```
+
+```{r}
+songs_notes <- songs_notes |> 
+  inner_join(song_lengths, by = "name")
+```
+
+Both MIDI files easily meet the 300-note requirement — guit_blue has 1399 notes and minuet has 414. The later plots also show clear shifts in activity over time, so both pieces have multiple structural sections. They also both fit the 10s-2min restriction
+
+
+## Question 3: Temporal Structure (num_time_blocks = 10)
+
+```{r}
+num_time_blocks <- 10
+
+songs_notes_blocked <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+notes_per_block <- songs_notes_blocked |>
+  group_by(name) |>
+  count(time_block)
+
+notes_wide <- notes_per_block |>
+  pivot_wider(names_from = name, values_from = n)
+
+print(notes_wide)
+```
+
+```{r}
+songs_notes_blocked |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Notes per Time Block (num_time_blocks = 10)",
+    x = "Time Block",
+    y = "Number of Notes",
+    color = "Piece"
+  ) +
+  theme_minimal()
+```
+The 10-block note counts show obvious ups and downs across the pieces, especially the spike in block 5 for both songs These changes make the different sections of each piece easy to see, the big dip between block 10 & 15 for minuet show a change, and the fall at block 3 for guitar shows change as well
+
+
+## Question 4: Varying num_time_blocks
+
+```{r}
+num_time_blocks <- 5
+
+songs_notes_blocked_5 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_5 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Notes per Time Block (5 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+### num_time_blocks = 50
+
+```{r}
+num_time_blocks <- 50
+
+songs_notes_blocked_50 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_50 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point(size = 0.5) +
+  labs(title = "Notes per Time Block (50 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+### num_time_blocks = 100
+
+```{r}
+num_time_blocks <- 100
+
+songs_notes_blocked_100 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_100 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line(alpha = 0.7) +
+  geom_point(size = 0.3, alpha = 0.5) +
+  labs(title = "Notes per Time Block (100 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+As you increase blocks, you can see more fine details in the song, it breaks it down further, but having too much detail is harder to interpret, I figure that something between 10 and 50 would work well, so I chose 25 to do the restof the analysis.
+
+## Question 5: Note Usage Over Time
+
+```{r reset_blocks}
+num_time_blocks <- 25
+songs_notes_blocked <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+```
+
+```{r}
+songs_notes_blocked |>
+  count(name, note, time_block) |>
+  ggplot(aes(time_block, n, group = note, color = name)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage Over Time (All Notes)", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+```{r}
+songs_notes_blocked |>
+  filter(name == 'guit_blue') |>
+  count(note, time_block) |>
+  ggplot(aes(time_block, n, group = note)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage: guit_blue", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+```{r}
+songs_notes_blocked |>
+  filter(name == 'minuet') |>
+  count(note, time_block) |>
+  ggplot(aes(time_block, n, group = note)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage: minuet", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+
+```{r}
+songs_notes_blocked |>
+  add_count(name, time_block, name = 'notes_per_block') |>
+  count(name, note, time_block, notes_per_block) |>
+  mutate(proportion = n / notes_per_block) |>
+  ggplot(aes(time_block, proportion, group = note, color=name)) +
+  geom_line() +
+  facet_grid(name ~ note) +
+  labs(title = "Normalized Note Usage", x = "Time Block", y = "Proportion") 
+```
+The note usage for the two songs differs greatly, I am not that informed about how musical notes work, but I can note some trends from the graphs. Notably, minuet is missing notes a_, b_, e_, and f_, minuet also has a large peak in d almost at the end of the song. guitar has b as a consistenly high note, I would guess that is the main note the guitar makes throughout the song.
+
+## Question 6: Tempo Analysis
+
+```{r}
+tempo_analysis <- songs_notes_blocked |>
+  group_by(name, time_block) |>
+  summarize(avg_length = mean(length), .groups = 'drop')
+
+ggplot(tempo_analysis, aes(time_block, avg_length, color = name)) +
+  geom_point() +
+  labs(title = "Average Note Length Over Time", x = "Time Block", y = "Avg Length (ticks)") +
+  theme_minimal()
+```
+
+```{r}
+tempo_stats <- tempo_analysis |>
+  group_by(name) |>
+  summarize(
+    min_avg_length = min(avg_length),
+    max_avg_length = max(avg_length),
+    range = max_avg_length - min_avg_length,
+    sd_avg_length = sd(avg_length)
+  )
+
+print(tempo_stats)
+```
+
+The average note length varies quite a bit — especially in minuet — which means the tempo isn’t constant, minuet is consistently faster than guitar however. Flat lines would mean steady tempo, but these curves move around, so both pieces change speed over time. Guitar notably speeds up three quarters through the song, and slows back down right before the song ends.

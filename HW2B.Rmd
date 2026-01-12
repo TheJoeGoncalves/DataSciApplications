@@ -1,0 +1,185 @@
+---
+title: "HW2B"
+author: "Joseph Goncalves"
+date: "2025-12-06"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r message=FALSE, warning=FALSE}
+library(tidyverse)
+library(tidytext)
+library(gutenbergr)
+library(textdata)
+library(wordcloud)
+library(reshape2) 
+
+```
+
+
+```{r}
+comedy_id <- 1112      # Much Ado About Nothing
+tragedy_id <- 2265     # Hamlet
+```
+
+
+```{r}
+options(gutenberg_mirror = "https://gutenberg.pglaf.org")
+
+comedy_raw <- gutenberg_download(comedy_id)
+tragedy_raw <- gutenberg_download(tragedy_id)
+```
+
+```{r}
+#View(tragedy_raw)
+```
+
+```{r}
+# 2. Remove headers 
+
+
+comedy_clean <- comedy_raw %>%
+  slice(128:n()) %>%
+  rename(line = text)
+
+tragedy_clean <- tragedy_raw %>%
+  slice(108:n()) %>%
+  rename(line = text)
+
+```
+
+
+```{r}
+# 3. Add Type Column
+
+
+comedy_clean$Type <- "Comedy"
+tragedy_clean$Type <- "Tragedy"
+
+both <- bind_rows(comedy_clean, tragedy_clean)
+```
+
+
+```{r}
+# 4. Tidy text
+eme_stop_words <- tibble(word = c("thee","thou","hath","thy","thine","ye","tis"))
+
+
+tidy_two <- both %>%
+  unnest_tokens(word, line) %>%
+  anti_join(stop_words, by = "word") %>%
+  anti_join(eme_stop_words, by = "word")
+```
+
+
+```{r warning=FALSE}
+# 5. Word Clouds for Both Plays
+
+
+# Comedy
+tidy_two %>%
+  filter(Type == "Comedy") %>%
+  count(word, sort = TRUE) %>%
+  with(wordcloud(word, n, max.words = 50))
+
+# Tragedy
+tidy_two %>%
+  filter(Type == "Tragedy") %>%
+  count(word, sort = TRUE) %>%
+  with(wordcloud(word, n, max.words = 50))
+```
+
+
+```{r}
+# 6. Sentiment Analysis (BING)
+
+
+bing <- get_sentiments("bing")
+
+sent_two <- tidy_two %>%
+  inner_join(bing, by = "word")
+
+sent_counts_two <- sent_two %>%
+  group_by(Type, sentiment) %>%
+  count()
+```
+
+
+```{r}
+# 7. Plot Sentiment Distribution
+
+
+ggplot(sent_counts_two, aes(x = Type, y = n, fill = sentiment)) +
+  geom_col(position = "dodge") +
+  theme_bw() +
+  labs(title = "Sentiment Counts: Comedy vs Tragedy")
+```
+The bar chart shows that tragedies contain more negative sentiment words, as expected, while comedies usually contain more positive sentiment words. This visually confirms genre based differences in emotion
+
+```{r}
+# 8. Chi-Square Test:
+
+
+ct_two <- sent_counts_two %>%
+  pivot_wider(names_from = sentiment, values_from = n)
+
+chi_two <- chisq.test(column_to_rownames(ct_two, var = "Type"))
+chi_two
+chi_two$stdres     # standardized residuals
+```
+
+The chi-square test checks whether sentiment distribution differs significantly between Comedy and Tragedy. Our very small p-value indicates a statistically significant association. This quantitatively confirms the genre–sentiment relationship.
+
+```{r}
+# 9. AFINN Sentiment 
+
+afinn <- get_sentiments("afinn")
+
+two_afinn <- tidy_two %>%
+  inner_join(afinn, by = "word")
+
+afinn_summary_two <- two_afinn %>%
+  group_by(Type) %>%
+  summarize(mean_sentiment = mean(value))
+
+afinn_summary_two
+```
+This once again shows that we have more positive words in comedy, and more negative ones in tragedy's
+
+```{r}
+# 10. Plot AFINN sentiment distribution
+
+
+ggplot(two_afinn, aes(x = Type, y = value)) +
+  geom_violin(fill = "gray80") +
+  theme_bw() +
+  labs(title = "AFINN Sentiment Distribution (Comedy vs Tragedy)")
+```
+
+
+
+```{r}
+# 11. Comparison Word Cloud (Positive vs Negative)
+
+
+data_for_cloud <- tidy_two %>%
+  inner_join(bing, by = "word") %>%
+  count(word, sentiment, sort = TRUE)
+
+cloud_matrix <- acast(data_for_cloud,
+                      word ~ sentiment,
+                      value.var = "n",
+                      fill = 0)
+
+comparison.cloud(cloud_matrix,
+                 colors = c("gray50","black"),
+                 max.words = 100)
+```
+We can see the distribution of words, with the biggest being love. The way it is clustered can be a bit misleading, anything in grey is negative, and anything in black is positive, the position of the word on the y axis only really mirrors how many times it was used, not how strongly positive or negative it is.
+
+
+
+

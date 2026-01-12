@@ -1,0 +1,376 @@
+---
+title: "HW3D"
+author: "Joseph Goncalves"
+date: "2025-12-07"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(tabr)
+```
+
+```{r message=FALSE, warning=FALSE}
+ice <- read_midi('C:/Users/thejo/Downloads/iceice.mid')
+#https://bitmidi.com/vanilla-ice-ice-ice-baby-mid
+dre <- read_midi('C:/Users/thejo/Downloads/dre.mid')
+#https://bitmidi.com/dr-dre-still-dre-mid
+```
+
+```{r message=FALSE, warning=FALSE}
+songs <- bind_rows(
+  mutate(ice, name = 'ice'),
+  mutate(dre, name = 'dre')
+)
+
+songs_notes <- songs |>
+  filter(!is.na(pitch)) |>
+  mutate(as_music_df(pitch),
+         end_time = time + length)
+```
+
+## Question 1 & 2: Note Counts and Song Lengths
+
+```{r message=FALSE, warning=FALSE}
+note_counts <- songs_notes |>
+  group_by(name) |>
+  summarize(total_notes = n(), .groups = 'drop')
+
+print(note_counts)
+```
+
+```{r message=FALSE, warning=FALSE}
+song_lengths <- songs_notes |>
+  group_by(name) |>
+  summarize(total_time = max(end_time))
+
+song_lengths_display <- song_lengths |>
+  mutate(
+    estimated_seconds = total_time / 480,
+    estimated_minutes = estimated_seconds / 60
+  )
+
+print(song_lengths_display)
+```
+
+```{r message=FALSE, warning=FALSE}
+songs_notes <- songs_notes |> 
+  inner_join(song_lengths, by = "name")
+```
+
+Both MIDI files easily meet the 300-note requirement ice has 604 notes and dre has 1217. The later plots also show clear shifts in activity over time, so both pieces have multiple structural sections. They also both fit the 10s-2min restriction.
+
+
+## Question 3: Temporal Structure (num_time_blocks = 10)
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 10
+
+songs_notes_blocked <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+notes_per_block <- songs_notes_blocked |>
+  group_by(name) |>
+  count(time_block)
+
+notes_wide <- notes_per_block |>
+  pivot_wider(names_from = name, values_from = n)
+
+print(notes_wide)
+```
+
+```{r message=FALSE, warning=FALSE}
+songs_notes_blocked |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Notes per Time Block (num_time_blocks = 10)",
+    x = "Time Block",
+    y = "Number of Notes",
+    color = "Piece"
+  ) +
+  theme_minimal()
+```
+This shows the basic structure of the two songs, with dre being fairly consistent, except for a dropoff at the outro, and a bit of a change in the intro. Ice is much more rich in change, showing an obvious climax, as well as outro, before finally spiking up again right at the end. The 10 block chart in my opinion does not do a justice for the song structures however, especially in dre. In question 4 I will go more into that and choose an appropriate time block to pick out patterns.
+
+
+## Question 4: Varying num_time_blocks
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 5
+
+songs_notes_blocked_5 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_5 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Notes per Time Block (5 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+### num_time_blocks = 50
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 50
+
+songs_notes_blocked_50 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_50 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line() +
+  geom_point(size = 0.5) +
+  labs(title = "Notes per Time Block (50 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+### num_time_blocks = 100
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 100
+
+songs_notes_blocked_100 <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+
+songs_notes_blocked_100 |>
+  group_by(name) |>
+  count(time_block) |>
+  ggplot(aes(time_block, n, color = name)) +
+  geom_line(alpha = 0.7) +
+  geom_point(size = 0.3, alpha = 0.5) +
+  labs(title = "Notes per Time Block (100 blocks)", x = "Time Block", y = "Number of Notes") +
+  theme_minimal()
+```
+
+50 blocks shows great detail for notes per time, it allows you to make out the consistant layout of dre, and doesn't show too much detail as to mess up visualizing the well known intro of the song. 50 also shows us the big change near the 20 block for ice. I chose to go with 30, as those fine details in 50 are good on a large scaled graph, but may make a smaller note based graph hard to analyze.
+
+## Question 5: Note Usage Over Time
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 30
+songs_notes_blocked <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+```
+
+```{r message=FALSE, warning=FALSE}
+songs_notes_blocked |>
+  count(name, note, time_block) |>
+  ggplot(aes(time_block, n, group = note, color = name)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage Over Time (All Notes)", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+```{r message=FALSE, warning=FALSE}
+songs_notes_blocked |>
+  filter(name == 'ice') |>
+  count(note, time_block) |>
+  ggplot(aes(time_block, n, group = note)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage: ice", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+```{r message=FALSE, warning=FALSE}
+songs_notes_blocked |>
+  filter(name == 'dre') |>
+  count(note, time_block) |>
+  ggplot(aes(time_block, n, group = note)) +
+  geom_line() +
+  facet_wrap(~note) +
+  labs(title = "Note Usage: dre", x = "Time Block", y = "Count") +
+  theme_minimal()
+```
+
+
+```{r message=FALSE, warning=FALSE}
+songs_notes_blocked |>
+  add_count(name, time_block, name = 'notes_per_block') |>
+  count(name, note, time_block, notes_per_block) |>
+  mutate(proportion = n / notes_per_block) |>
+  ggplot(aes(time_block, proportion, group = note, color=name)) +
+  geom_line() +
+  facet_grid(name ~ note) +
+  labs(title = "Normalized Note Usage", x = "Time Block", y = "Proportion") 
+```
+The notes of these two songs are quite different, dre has a very noticable pattern of notes, up and down at a constant rate in a, b, c, and g. E is a very flat line that plays low throughout the entire song. Ice utilizes more of the notes, and has less decernable patterns, only missing notes b and b_. I chose to go with a time block of 30 for these songs, it gives enough detail to the patterns in dre, but makes visualization easier since we don't have to look at a very jagged up and down line. I also considered 50 as it allowed dre to show more detail, but when displayed on a smaller graph for individual notes it does not work as well.
+
+## Question 6: Tempo Analysis
+
+```{r message=FALSE, warning=FALSE}
+tempo_analysis <- songs_notes_blocked |>
+  group_by(name, time_block) |>
+  summarize(avg_length = mean(length), .groups = 'drop')
+
+ggplot(tempo_analysis, aes(time_block, avg_length, color = name)) +
+  geom_point() +
+  labs(title = "Average Note Length Over Time", x = "Time Block", y = "Avg Length (ticks)") +
+  theme_minimal()
+```
+
+```{r message=FALSE, warning=FALSE}
+tempo_stats <- tempo_analysis |>
+  group_by(name) |>
+  summarize(
+    min_avg_length = min(avg_length),
+    max_avg_length = max(avg_length),
+    range = max_avg_length - min_avg_length,
+    sd_avg_length = sd(avg_length),
+    avg_length = mean(avg_length)
+  )
+
+print(tempo_stats)
+```
+
+Both songs have a very consistant note length, with dre floating around 112 ticks, and ice around 10, but getting as low as 1 tick during the intro. So, tempo varies in ice, but dre is very consistant.
+
+## Question 7: PCA Analysis
+
+### Setup for PCA
+
+```{r message=FALSE, warning=FALSE}
+num_time_blocks <- 30
+songs_notes_pca <- songs_notes |>
+  mutate(time_block = floor(num_time_blocks * time / total_time))
+```
+
+### Note Frequency Analysis
+
+**Why Note Frequencies?** I chose to analyze note frequencies because they reveal the melodic and harmonic structure of the music. By examining which frequencies (pitches) are used together in different time blocks, we can identify recurring melodic motifs, chord progressions, and how the harmonic content changes throughout each piece. This is particularly interesting for these tracks as we can see how the melodic patterns differ between ice's more varied structure and dre's consistent groove.
+
+```{r message=FALSE, warning=FALSE}
+note_freqs1 <- songs_notes_pca |>
+  group_by(name, time_block) |>
+  arrange(freq, .by_group = TRUE)
+
+note_freqs2 <- note_freqs1 |>
+  mutate(num_within_block = row_number())
+
+note_freqs3 <- note_freqs2 |> 
+  select(name, freq, time_block, num_within_block)
+
+note_freqs4 <- note_freqs3 |>
+  pivot_wider(names_from = num_within_block, values_from = freq) |>
+  ungroup()
+
+# select cols, drop na
+note_freqs <- note_freqs4 |> 
+  select(name, `1`:`10`) |>
+  drop_na()
+
+View(note_freqs)
+```
+
+
+### PCA Analysis: ice
+
+```{r message=FALSE, warning=FALSE}
+# Perform PCA on ice frequencies
+pca_note_freqs_ice <- note_freqs |>
+  filter(name == 'ice') |>
+  select(-name) |>
+  prcomp()
+
+# Scree plot
+pca_note_freqs_ice$sdev |>
+  as_tibble() |>
+  mutate(PC = row_number()) |>
+  ggplot(aes(x = PC, y = value)) + 
+  geom_col() +
+  labs(title = "Scree Plot: ice Note Frequencies", x = "Principal Component", y = "Standard Deviation") +
+  theme_minimal()
+
+# PCA scatter plot
+pca_note_freqs_ice$x |>
+  as_tibble() |>
+  ggplot(aes(x = PC1, y = PC2)) + 
+  geom_count() +
+  labs(title = "PCA of Note Frequencies: ice", 
+       x = "PC1", y = "PC2") +
+  theme_minimal()
+```
+
+The scatter plot shows the melodic/harmonic patterns in Ice Ice Baby. The multiple clusters show the song uses different sets of notes in different sections corresponding with the structural changes we saw in earlier plots. Each cluster represents a distinct melodic or harmonic idea. The small clusters/dots show a smaller section of the song that had only showed up once or twice. We must keep in mind we unfortunately couldn't use the full dataset because of all of the NA's. In our scree plot we see one big bar and many small ones, very similar to the example, meaning the scatterplot is reliable .
+
+### PCA Analysis: dre
+
+```{r message=FALSE, warning=FALSE}
+# Perform PCA on dre frequencies
+pca_note_freqs_dre <- note_freqs |>
+  filter(name == 'dre') |>
+  select(-name) |>
+  prcomp()
+
+# Scree plot
+pca_note_freqs_dre$sdev |>
+  as_tibble() |>
+  mutate(PC = row_number()) |>
+  ggplot(aes(x = PC, y = value)) + 
+  geom_col() +
+  labs(title = "Scree Plot: dre Note Frequencies", x = "Principal Component", y = "Standard Deviation") +
+  theme_minimal()
+
+# PCA scatter plot
+pca_note_freqs_dre$x |>
+  as_tibble() |>
+  ggplot(aes(x = PC1, y = PC2)) + 
+  geom_count() +
+  labs(title = "PCA of Note Frequencies: dre", 
+       x = "PC1", y = "PC2") +
+  theme_minimal()
+```
+
+The dre track shows how consistently the same notes are used throughout. Given the very regular note patterns we saw in Question 5 (a, b, c, g with consistent up/down patterns, and flat e), our clustering reflacts this, with only two large clusters, and one cluster containing a total of 3 instances. Our scree plot here is also similar to the example, meaning our selection for the scatterplot is reliable.
+
+### Comparison of Melodic/Harmonic Patterns
+
+```{r message=FALSE, warning=FALSE}
+pca_ice_data <- pca_note_freqs_ice$x |>
+  as_tibble() |>
+  mutate(name = 'ice')
+
+pca_dre_data <- pca_note_freqs_dre$x |>
+  as_tibble() |>
+  mutate(name = 'dre')
+
+bind_rows(pca_ice_data, pca_dre_data) |>
+  ggplot(aes(x = PC1, y = PC2, color = name)) + 
+  geom_count() +
+  facet_wrap(~name) +
+  labs(title = "PCA Comparison: Note Frequencies", 
+       x = "PC1", y = "PC2") +
+  theme_minimal()
+```
+Here we can see the differences between the two, we see high concentration in dre, with just a few outside of the two major clusters. In ice we see alot more variation. I think if we were to run this with more columns the differences between the two would be much more obvious. 
+
+## Question 8: Summary of Findings
+
+Through this analysis of Ice Ice Baby (Ice) and Still D.R.E.(Dre), I found a few things to be interesting while going through the project.
+
+**Structural Differences:**
+- Ice showed dramatic structural variation with a clear climax (time blocks 4-6), an outro drop (block 8), and a final spike at the end. This creates a more clear sectional change than Dre.
+- Dre maintained consistency throughout, with only minor variations in the intro and outro. This is predicable as the song is known for the chords that play throughout the entire song. I still found it interesting to look at the internal structure, even if there were not as many changes as ice.
+
+**Note Usage Patterns:**
+- Dre used only 5 notes (a, b, c, g, e) with highly regular up-and-down wave patterns in a, b, c, and g, while e remained consistently flat throughout. 
+- Ice utilized 10 of the 12 possible notes (missing only b and b_), showing much more melodic variety and less predictable patterns across the song
+
+**Tempo Consistency:**
+- Dre showed extreme tempo consistency (average 112 ticks, range of only 373 ticks).
+- Ice had more variation (average 9.12 ticks, with intro notes as short as 1 tick), suggesting more dynamic production with varying note lengths for effect.
+
+**PCA:**
+- Ice's PCA showed multiple distinct clusters spread across the frequency space, with smaller clusters representing unique sections that appear only once or twice. This visualizes the song's sectional variety.
+- Dre's PCA showed just 2-3 major clusters with tight concentration, visually representing the repetitive harmonic structure. The clustering confirms that the same small set of notes is recycled throughout the entire track.
